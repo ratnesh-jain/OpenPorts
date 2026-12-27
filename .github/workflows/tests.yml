@@ -1,0 +1,58 @@
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Unit & Snapshot Tests (macOS arm64)
+    # OpenPortsPackage targets macOS 27 / Swift 6.4 on Apple Silicon (arm64).
+    # Switch to the matching macOS runner label (or a self-hosted runner) if
+    # macos-latest does not yet include Xcode 27 / Swift 6.4.
+    runs-on: macos-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Show toolchain versions
+        run: |
+          uname -m
+          xcodebuild -version
+          swift --version
+
+      - name: Cache SwiftPM packages
+        uses: actions/cache@v4
+        with:
+          path: |
+            OpenPortsPackage/.build/checkouts
+            OpenPortsPackage/.build/repositories
+            ~/Library/Caches/org.swift.swiftpm
+          key: ${{ runner.os }}-${{ runner.arch }}-spm-${{ hashFiles('OpenPorts.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved', 'OpenPortsPackage/Package.resolved') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-spm-
+
+      - name: Run unit and snapshot tests
+        run: swift test --package-path OpenPortsPackage
+
+      - name: Build OpenPorts app (arm64)
+        run: |
+          xcodebuild \
+            -project OpenPorts.xcodeproj \
+            -scheme OpenPorts \
+            -destination 'platform=macOS,arch=arm64' \
+            -configuration Debug \
+            CODE_SIGNING_ALLOWED=NO \
+            build

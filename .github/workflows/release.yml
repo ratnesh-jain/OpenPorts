@@ -1,0 +1,276 @@
+name: Release
+
+# Required repository secrets (Settings → Secrets and variables → Actions):
+#   APPLE_CERTIFICATE_P12_BASE64    Base64-encoded Developer ID Application .p12
+#   APPLE_CERTIFICATE_PASSWORD      Password protecting the .p12 file
+#   APPLE_TEAM_ID                   10-character Apple Developer Team ID
+#   APP_STORE_CONNECT_API_KEY_BASE64 Base64-encoded App Store Connect API .p8 key
+#   APP_STORE_CONNECT_KEY_ID        App Store Connect API Key ID
+#   APP_STORE_CONNECT_ISSUER_ID     App Store Connect API Issuer ID
+#
+# Trigger by pushing a version tag (e.g. `git tag v1.0.0 && git push origin v1.0.0`)
+# or via workflow_dispatch with a version input.
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release tag / version (e.g. v1.0.0)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Build, Notarize & Release DMG (macOS arm64)
+    # OpenPortsPackage targets macOS 27 / Swift 6.4 on Apple Silicon (arm64).
+    # Switch to the matching macOS runner label (or a self-hosted runner) if
+    # macos-latest does not yet include Xcode 27 / Swift 6.4.
+    runs-on: macos-latest
+    timeout-minutes: 40
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve release version
+        id: version
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          RAW_TAG="${INPUT_VERSION:-$REF_NAME}"
+          if [[ ! "$RAW_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Tag '$RAW_TAG' must follow semver format (e.g. v1.0.0 or v1.0.0-beta.1)"
+            exit 1
+          fi
+          APP_VERSION="${RAW_TAG#v}"
+          MARKETING_VERSION="${APP_VERSION%%-*}"
+          IS_PRERELEASE="false"
+          if [[ "$APP_VERSION" == *-* ]]; then
+            IS_PRERELEASE="true"
+          fi
+          {
+            echo "tag=$RAW_TAG"
+            echo "app_version=$APP_VERSION"
+            echo "marketing_version=$MARKETING_VERSION"
+            echo "is_prerelease=$IS_PRERELEASE"
+            echo "dmg_name=OpenPorts-${APP_VERSION}-arm64.dmg"
+          } >> "$GITHUB_OUTPUT"
+          echo "Releasing $RAW_TAG (MARKETING_VERSION=$MARKETING_VERSION, prerelease=$IS_PRERELEASE)"
+
+      - name: Validate required secrets
+        env:
+          APPLE_CERTIFICATE_P12_BASE64: ${{ secrets.APPLE_CERTIFICATE_P12_BASE64 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APP_STORE_CONNECT_API_KEY_BASE64: ${{ secrets.APP_STORE_CONNECT_API_KEY_BASE64 }}
+          APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+        run: |
+          MISSING=()
+          for VAR in \
+            APPLE_CERTIFICATE_P12_BASE64 \
+            APPLE_CERTIFICATE_PASSWORD \
+            APPLE_TEAM_ID \
+            APP_STORE_CONNECT_API_KEY_BASE64 \
+            APP_STORE_CONNECT_KEY_ID \
+            APP_STORE_CONNECT_ISSUER_ID; do
+            if [ -z "${!VAR:-}" ]; then
+              MISSING+=("$VAR")
+            fi
+          done
+          if [ "${#MISSING[@]}" -gt 0 ]; then
+            echo "::error::Missing required secret(s): ${MISSING[*]}"
+            exit 1
+          fi
+
+      - name: Show toolchain versions
+        run: |
+          uname -m
+          xcodebuild -version
+          swift --version
+
+      - name: Cache SwiftPM packages
+        uses: actions/cache@v4
+        with:
+          path: |
+            OpenPortsPackage/.build/checkouts
+            OpenPortsPackage/.build/repositories
+            ~/Library/Caches/org.swift.swiftpm
+          key: ${{ runner.os }}-${{ runner.arch }}-spm-${{ hashFiles('OpenPorts.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved', 'OpenPortsPackage/Package.resolved') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-spm-
+
+      - name: Run unit and snapshot tests
+        run: swift test --package-path OpenPortsPackage
+
+      - name: Import signing certificate and API key
+        id: signing
+        env:
+          APPLE_CERTIFICATE_P12_BASE64: ${{ secrets.APPLE_CERTIFICATE_P12_BASE64 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APP_STORE_CONNECT_API_KEY_BASE64: ${{ secrets.APP_STORE_CONNECT_API_KEY_BASE64 }}
+          APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+        run: |
+          KEYCHAIN_PATH="$RUNNER_TEMP/openports-signing.keychain-db"
+          KEYCHAIN_PASSWORD="$(openssl rand -base64 32)"
+          CERT_PATH="$RUNNER_TEMP/developer-id.p12"
+          API_KEY_PATH="$RUNNER_TEMP/AuthKey_${APP_STORE_CONNECT_KEY_ID}.p8"
+
+          printf '%s' "$APPLE_CERTIFICATE_P12_BASE64" | base64 --decode > "$CERT_PATH"
+          printf '%s' "$APP_STORE_CONNECT_API_KEY_BASE64" | base64 --decode > "$API_KEY_PATH"
+          chmod 600 "$CERT_PATH" "$API_KEY_PATH"
+
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security import "$CERT_PATH" -P "$APPLE_CERTIFICATE_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security list-keychains -d user -s "$KEYCHAIN_PATH" login.keychain-db
+
+          SIGN_IDENTITY="$(security find-identity -v -p codesigning "$KEYCHAIN_PATH" \
+            | awk -F'"' '/Developer ID Application/ {print $2; exit}')"
+          if [ -z "$SIGN_IDENTITY" ]; then
+            echo "::error::No 'Developer ID Application' identity found in the imported certificate."
+            exit 1
+          fi
+
+          {
+            echo "keychain_path=$KEYCHAIN_PATH"
+            echo "api_key_path=$API_KEY_PATH"
+            echo "identity=$SIGN_IDENTITY"
+          } >> "$GITHUB_OUTPUT"
+          echo "Using signing identity: $SIGN_IDENTITY"
+
+      - name: Archive OpenPorts.app (Release, arm64)
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          SIGN_IDENTITY: ${{ steps.signing.outputs.identity }}
+          MARKETING_VERSION: ${{ steps.version.outputs.marketing_version }}
+          BUILD_NUMBER: ${{ github.run_number }}
+        run: |
+          ARCHIVE_PATH="$RUNNER_TEMP/OpenPorts.xcarchive"
+          xcodebuild \
+            -project OpenPorts.xcodeproj \
+            -scheme OpenPorts \
+            -configuration Release \
+            -destination 'platform=macOS,arch=arm64' \
+            -archivePath "$ARCHIVE_PATH" \
+            ARCHS=arm64 \
+            ONLY_ACTIVE_ARCH=NO \
+            MARKETING_VERSION="$MARKETING_VERSION" \
+            CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
+            CODE_SIGN_STYLE=Manual \
+            DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
+            CODE_SIGN_IDENTITY="$SIGN_IDENTITY" \
+            ENABLE_HARDENED_RUNTIME=YES \
+            OTHER_CODE_SIGN_FLAGS="--timestamp" \
+            archive
+
+          APP_PATH="$ARCHIVE_PATH/Products/Applications/OpenPorts.app"
+          codesign --verify --deep --strict --verbose=2 "$APP_PATH"
+          echo "APP_PATH=$APP_PATH" >> "$GITHUB_ENV"
+
+      - name: Package and sign DMG
+        env:
+          DMG_NAME: ${{ steps.version.outputs.dmg_name }}
+          SIGN_IDENTITY: ${{ steps.signing.outputs.identity }}
+        run: |
+          STAGING_DIR="$RUNNER_TEMP/dmg-staging"
+          DMG_PATH="$RUNNER_TEMP/$DMG_NAME"
+          rm -rf "$STAGING_DIR" "$DMG_PATH"
+          mkdir -p "$STAGING_DIR"
+
+          cp -R "$APP_PATH" "$STAGING_DIR/OpenPorts.app"
+          ln -s /Applications "$STAGING_DIR/Applications"
+
+          hdiutil create \
+            -volname "OpenPorts" \
+            -srcfolder "$STAGING_DIR" \
+            -ov \
+            -format UDZO \
+            -imagekey zlib-level=9 \
+            "$DMG_PATH"
+
+          codesign \
+            --sign "$SIGN_IDENTITY" \
+            --timestamp \
+            "$DMG_PATH"
+          codesign --verify --strict --verbose=2 "$DMG_PATH"
+          echo "DMG_PATH=$DMG_PATH" >> "$GITHUB_ENV"
+
+      - name: Notarize and staple DMG
+        env:
+          API_KEY_PATH: ${{ steps.signing.outputs.api_key_path }}
+          API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          API_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+        run: |
+          SUBMISSION_JSON="$RUNNER_TEMP/notary-submission.json"
+          xcrun notarytool submit "$DMG_PATH" \
+            --key "$API_KEY_PATH" \
+            --key-id "$API_KEY_ID" \
+            --issuer "$API_ISSUER_ID" \
+            --wait \
+            --output-format json > "$SUBMISSION_JSON"
+
+          cat "$SUBMISSION_JSON"
+          SUBMISSION_ID="$(/usr/bin/plutil -extract id raw -o - "$SUBMISSION_JSON" 2>/dev/null || /usr/bin/python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("id",""))' "$SUBMISSION_JSON")"
+          STATUS="$(/usr/bin/python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("status",""))' "$SUBMISSION_JSON")"
+
+          if [ "$STATUS" != "Accepted" ]; then
+            echo "::error::Notarization failed with status: $STATUS"
+            if [ -n "$SUBMISSION_ID" ]; then
+              xcrun notarytool log "$SUBMISSION_ID" \
+                --key "$API_KEY_PATH" \
+                --key-id "$API_KEY_ID" \
+                --issuer "$API_ISSUER_ID" || true
+            fi
+            exit 1
+          fi
+
+          xcrun stapler staple "$DMG_PATH"
+          xcrun stapler validate "$DMG_PATH"
+          spctl --assess --type open --context context:primary-signature --verbose=4 "$DMG_PATH"
+
+      - name: Generate SHA-256 checksum
+        run: |
+          cd "$RUNNER_TEMP"
+          shasum -a 256 "$(basename "$DMG_PATH")" > "$(basename "$DMG_PATH").sha256"
+          cat "$(basename "$DMG_PATH").sha256"
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.version.outputs.tag }}
+          name: OpenPorts ${{ steps.version.outputs.tag }}
+          generate_release_notes: true
+          prerelease: ${{ steps.version.outputs.is_prerelease }}
+          files: |
+            ${{ env.DMG_PATH }}
+            ${{ env.DMG_PATH }}.sha256
+
+      - name: Clean up temporary signing credentials
+        if: always()
+        env:
+          KEYCHAIN_PATH: ${{ steps.signing.outputs.keychain_path }}
+          API_KEY_PATH: ${{ steps.signing.outputs.api_key_path }}
+        run: |
+          if [ -n "$KEYCHAIN_PATH" ]; then
+            security delete-keychain "$KEYCHAIN_PATH" || true
+          fi
+          rm -f \
+            "$RUNNER_TEMP/developer-id.p12" \
+            "$API_KEY_PATH" \
+            "$RUNNER_TEMP/notary-submission.json" \
+            || true
+          rm -rf "$RUNNER_TEMP/dmg-staging" || true

@@ -14,6 +14,13 @@
     {
       "kind": "local",
       "path": "OpenPortsPackage",
+    }, {
+      "kind": "remote",
+      "repository": "https://github.com/pointfreeco/swift-snapshot-testing",
+      "requirement": {
+        "kind": "upToNextMajorVersion",
+        "minimumVersion": "1.19.0",
+      },
     },
   ],
   "files": [
@@ -33,10 +40,17 @@
         },
       ],
     }, {
+      "kind": "folder",
+      "path": "OpenPortsUITests",
+      "target-membership": [
+        "OpenPortsUITests",
+      ],
+    }, {
       "kind": "group",
       "name": "Products",
       "children": [
         { "path": "<PRODUCTS>/OpenPorts.app", "id": "000000000000000000000120", "type": "wrapper.application", "index": false },
+        { "path": "<PRODUCTS>/OpenPortsUITests.xctest", "id": "000000000000000000000220", "type": "wrapper.cfbundle", "index": false },
       ],
     },
   ],
@@ -104,6 +118,44 @@
         "SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY": "YES",
         "SWIFT_VERSION": "5.0",
         "TARGETED_DEVICE_FAMILY": "1,2,7",
+      },
+    }, {
+      "name": "OpenPortsUITests",
+      "id": "000000000000000200000000",
+      "product": "Products/OpenPortsUITests.xctest",
+      "product-type": "bundle.ui-testing",
+      "build-phases": [
+        "compile-sources",
+        "frameworks",
+        "resources",
+      ],
+      "dependencies": [
+        "OpenPorts",
+      ],
+      "package-product-members": [
+        {
+          "package": "swift-snapshot-testing",
+          "product-name": "SnapshotTesting",
+          "build-phase": { "build-phase": "frameworks" },
+        },
+      ],
+      "build-settings": {
+        "CODE_SIGN_IDENTITY[sdk=macosx*]": "-",
+        "CODE_SIGN_STYLE": "Automatic",
+        "CURRENT_PROJECT_VERSION": "1",
+        "DEVELOPMENT_TEAM": "-",
+        "GENERATE_INFOPLIST_FILE": "YES",
+        "MACOSX_DEPLOYMENT_TARGET": "27.0",
+        "MARKETING_VERSION": "1.0",
+        "PRODUCT_BUNDLE_IDENTIFIER": "com.ratneshjain.OpenPortsUITests",
+        "PRODUCT_NAME": "$(TARGET_NAME)",
+        "SDKROOT": "macosx",
+        "SUPPORTED_PLATFORMS": "macosx",
+        "SWIFT_APPROACHABLE_CONCURRENCY": "YES",
+        "SWIFT_DEFAULT_ACTOR_ISOLATION": "MainActor",
+        "SWIFT_EMIT_LOC_STRINGS": "NO",
+        "SWIFT_VERSION": "5.0",
+        "TEST_TARGET_NAME": "OpenPorts",
       },
     },
   ],

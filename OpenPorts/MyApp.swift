@@ -8,6 +8,7 @@
 import AppFeature
 import AppKit
 import ComposableArchitecture
+import PortsServiceFeature
 
 @main
 struct MyApp {
@@ -27,9 +28,24 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItemHost: StatusItemHost?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        let store = Store(initialState: AppFeature.State()) {
+        let store: StoreOf<AppFeature>
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("--ui-test-fixtures") {
+            store = Store(initialState: AppFeature.State()) {
+                AppFeature()
+            } withDependencies: {
+                PortsServiceFeature.configureUITestDependencies(&$0)
+            }
+        } else {
+            store = Store(initialState: AppFeature.State()) {
+                AppFeature()
+            }
+        }
+        #else
+        store = Store(initialState: AppFeature.State()) {
             AppFeature()
         }
+        #endif
         statusItemHost = StatusItemHost(store: store)
     }
 }

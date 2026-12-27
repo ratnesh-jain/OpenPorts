@@ -11,6 +11,9 @@ extension Target.Dependency {
     static var dependenciesMacros: Self {
         .product(name: "DependenciesMacros", package: "swift-dependencies")
     }
+    static var snapshotTesting: Self {
+        .product(name: "SnapshotTesting", package: "swift-snapshot-testing")
+    }
 }
 
 let package = Package(
@@ -22,6 +25,7 @@ let package = Package(
     dependencies: [
         .package(url: "https://github.com/pointfreeco/swift-composable-architecture", .upToNextMajor(from: "1.0.0")),
         .package(url: "https://github.com/pointfreeco/swift-dependencies", from: "1.0.0"),
+        .package(url: "https://github.com/pointfreeco/swift-snapshot-testing", from: "1.19.0"),
     ],
     targets: [
         .target(name: "Models"),
@@ -34,8 +38,16 @@ let package = Package(
         .testTarget(
             name: "AppFeatureTests",
             dependencies: [
-                "AppFeature", "Models", "NetworkService", "PortsServiceFeature", .tca, .dependencies, .dependenciesMacros,
-            ]
+                "AppFeature",
+                "Models",
+                "NetworkService",
+                "PortsServiceFeature",
+                .tca,
+                .dependencies,
+                .dependenciesMacros,
+                .snapshotTesting,
+            ],
+            exclude: ["__Snapshots__"]
         ),
     ]
 )

@@ -208,3 +208,68 @@ extension PortsServiceFeature {
         }
     }
 }
+
+#if DEBUG
+extension PortsServiceFeature {
+    /// Installs deterministic port data and a fixed clock for UI tests launched
+    /// with `--ui-test-fixtures`, keeping live app behavior untouched.
+    public static func configureUITestDependencies(_ values: inout DependencyValues) {
+        let fixedDate = Date(timeIntervalSince1970: 1_700_000_000)
+        let snapshot = NetworkSnapshot(
+            ports: [
+                PortEndpoint(
+                    id: UUID(uuidString: "00000000-0000-0000-0000-000000000001")!,
+                    port: 3000,
+                    kind: "TCP"
+                ),
+                PortEndpoint(
+                    id: UUID(uuidString: "00000000-0000-0000-0000-000000000002")!,
+                    port: 5432,
+                    kind: "TCP"
+                ),
+                PortEndpoint(
+                    id: UUID(uuidString: "00000000-0000-0000-0000-000000000003")!,
+                    port: 5353,
+                    kind: "UDP"
+                ),
+            ],
+            services: [
+                ServiceEndpoint(
+                    id: UUID(uuidString: "00000000-0000-0000-0000-000000000101")!,
+                    name: "/usr/local/bin/node",
+                    pid: 4821,
+                    port: 3000,
+                    kind: "TCP"
+                ),
+                ServiceEndpoint(
+                    id: UUID(uuidString: "00000000-0000-0000-0000-000000000102")!,
+                    name: "/usr/local/bin/node",
+                    pid: 4822,
+                    port: 3000,
+                    kind: "TCP"
+                ),
+                ServiceEndpoint(
+                    id: UUID(uuidString: "00000000-0000-0000-0000-000000000103")!,
+                    name: "/opt/homebrew/opt/postgresql/bin/postgres",
+                    pid: 912,
+                    port: 5432,
+                    kind: "TCP"
+                ),
+                ServiceEndpoint(
+                    id: UUID(uuidString: "00000000-0000-0000-0000-000000000104")!,
+                    name: "mDNSResponder",
+                    pid: 344,
+                    port: 5353,
+                    kind: "UDP"
+                ),
+            ]
+        )
+
+        values.date.now = fixedDate
+        values.networkService = NetworkService(
+            refresh: { snapshot },
+            terminate: { _, _ in }
+        )
+    }
+}
+#endif

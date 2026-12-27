@@ -39,7 +39,7 @@ public struct PortsServiceView: View {
         }
         .frame(minWidth: 340, idealWidth: 360, minHeight: 380, idealHeight: 440)
         .task {
-            if store.ports.isEmpty && !store.isRefreshing {
+            if store.ports.isEmpty && !store.isRefreshing && store.lastUpdated == nil {
                 store.send(.user(.refreshTapped))
             }
         }
@@ -121,6 +121,8 @@ public struct PortsServiceView: View {
                     }
                     .buttonStyle(.plain)
                     .help("Clear search")
+                    .accessibilityLabel("Clear search")
+                    .accessibilityIdentifier("openports.clearSearch")
                 }
             }
             .padding(.horizontal, 8)

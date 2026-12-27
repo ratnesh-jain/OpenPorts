@@ -22,6 +22,7 @@ final class StatusItemHost {
         self.store = store
         let view = AppView(store: store)
         let hostingController = NSHostingController(rootView: view)
+        hostingController.view.setAccessibilityIdentifier("openports.popover")
         popover = NSPopover()
         popover.behavior = .transient
         popover.contentViewController = hostingController
@@ -30,6 +31,7 @@ final class StatusItemHost {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         if let button = statusItem.button {
             button.image = NSImage(systemSymbolName: "network", accessibilityDescription: "OpenPorts")
+            button.setAccessibilityIdentifier("openports.statusItem")
             button.toolTip = "OpenPorts"
             button.target = self
             button.action = #selector(tapped)
