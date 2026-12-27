@@ -44,8 +44,11 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-${{ runner.arch }}-spm-
 
-      - name: Run unit and snapshot tests
-        run: swift test --package-path OpenPortsPackage
+      - name: Run unit tests
+        # Snapshot baselines in PortsServiceViewSnapshotTests are recorded on macOS 27;
+        # macos-latest currently runs macOS 26.7.3 (macos-26-arm64). Re-enable once
+        # macOS 27 runners are available (or re-record baselines on macos-26-arm64).
+        run: swift test --package-path OpenPortsPackage --skip PortsServiceViewSnapshotTests
 
       - name: Build OpenPorts app (arm64)
         run: |
