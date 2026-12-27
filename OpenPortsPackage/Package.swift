@@ -1,4 +1,4 @@
-// swift-tools-version: 6.4
+// swift-tools-version: 6.2
 import PackageDescription
 
 extension Target.Dependency {
@@ -19,12 +19,12 @@ extension Target.Dependency {
 let package = Package(
     name: "OpenPortsPackage",
     platforms: [
-        .macOS(.v27),
+        .macOS(.v15),
     ],
     products: [],
     dependencies: [
-        .package(url: "https://github.com/pointfreeco/swift-composable-architecture", .upToNextMajor(from: "1.0.0")),
-        .package(url: "https://github.com/pointfreeco/swift-dependencies", from: "1.0.0"),
+        .package(url: "https://github.com/pointfreeco/swift-composable-architecture", "1.26.0"..<"1.26.2"),
+        .package(url: "https://github.com/pointfreeco/swift-dependencies", "1.16.0"..<"1.17.1"),
         .package(url: "https://github.com/pointfreeco/swift-snapshot-testing", from: "1.19.0"),
     ],
     targets: [
