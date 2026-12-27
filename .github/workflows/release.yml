@@ -1,15 +1,19 @@
 name: Release
 
 # Required repository secrets (Settings → Secrets and variables → Actions):
-#   APPLE_CERTIFICATE_P12_BASE64    Base64-encoded Developer ID Application .p12
-#   APPLE_CERTIFICATE_PASSWORD      Password protecting the .p12 file
-#   APPLE_TEAM_ID                   10-character Apple Developer Team ID
+#   APPLE_CERTIFICATE_P12_BASE64     Base64-encoded Developer ID Application .p12
+#   APPLE_CERTIFICATE_PASSWORD       Password protecting the .p12 file
+#   APPLE_TEAM_ID                    10-character Apple Developer Team ID
 #   APP_STORE_CONNECT_API_KEY_BASE64 Base64-encoded App Store Connect API .p8 key
-#   APP_STORE_CONNECT_KEY_ID        App Store Connect API Key ID
-#   APP_STORE_CONNECT_ISSUER_ID     App Store Connect API Issuer ID
+#   APP_STORE_CONNECT_KEY_ID         App Store Connect API Key ID
+#   APP_STORE_CONNECT_ISSUER_ID      App Store Connect API Issuer ID
 #
-# Trigger by pushing a version tag (e.g. `git tag v1.0.0 && git push origin v1.0.0`)
+# Trigger by pushing a version tag (e.g. `git tag v0.2.0 && git push origin v0.2.0`)
 # or via workflow_dispatch with a version input.
+#
+# Note: On Xcode 26 runners (which cannot open Xcode 27's project.xcproj format),
+# this workflow automatically generates a temporary classic .xcodeproj via xcodegen
+# so OpenPorts.xcodeproj/project.xcproj stays untouched for local Xcode 27 builds.
 
 on:
   push:
@@ -18,7 +22,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Release tag / version (e.g. v1.0.0)"
+        description: "Release tag / version (e.g. v0.2.0)"
         required: true
         type: string
 
@@ -32,9 +36,6 @@ concurrency:
 jobs:
   release:
     name: Build, Notarize & Release DMG (macOS arm64)
-    # OpenPortsPackage targets macOS 27 / Swift 6.4 on Apple Silicon (arm64).
-    # Switch to the matching macOS runner label (or a self-hosted runner) if
-    # macos-latest does not yet include Xcode 27 / Swift 6.4.
     runs-on: macos-latest
     timeout-minutes: 40
 
@@ -50,7 +51,7 @@ jobs:
         run: |
           RAW_TAG="${INPUT_VERSION:-$REF_NAME}"
           if [[ ! "$RAW_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
-            echo "::error::Tag '$RAW_TAG' must follow semver format (e.g. v1.0.0 or v1.0.0-beta.1)"
+            echo "::error::Tag '$RAW_TAG' must follow semver format (e.g. v0.2.0 or v0.2.0-beta.1)"
             exit 1
           fi
           APP_VERSION="${RAW_TAG#v}"
@@ -154,8 +155,80 @@ jobs:
           } >> "$GITHUB_OUTPUT"
           echo "Using signing identity: $SIGN_IDENTITY"
 
+      - name: Select Xcode project for runner version
+        id: project
+        run: |
+          XCODE_MAJOR="$(xcodebuild -version | awk 'NR==1 {split($2, v, "."); print v[1]}')"
+          if [ -f OpenPorts.xcodeproj/project.pbxproj ] || [ "${XCODE_MAJOR:-0}" -ge 27 ]; then
+            echo "path=OpenPorts.xcodeproj" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          echo "Xcode $XCODE_MAJOR cannot read project.xcproj; generating temporary classic .xcodeproj via xcodegen."
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+
+          CI_DIR="$RUNNER_TEMP/openports-ci-project"
+          rm -rf "$CI_DIR"
+          mkdir -p "$CI_DIR"
+
+          cat > "$CI_DIR/project.yml" <<EOF
+          name: OpenPorts
+          options:
+            deploymentTarget:
+              macOS: "15.0"
+          packages:
+            OpenPortsPackage:
+              path: "$GITHUB_WORKSPACE/OpenPortsPackage"
+            ComposableArchitecture:
+              url: https://github.com/pointfreeco/swift-composable-architecture
+              exactVersion: 1.26.1
+          targets:
+            OpenPorts:
+              type: application
+              platform: macOS
+              sources:
+                - path: "$GITHUB_WORKSPACE/OpenPorts"
+                  excludes:
+                    - Info.plist
+                    - OpenPorts.entitlements
+              dependencies:
+                - package: OpenPortsPackage
+                  product: AppFeature
+                - package: OpenPortsPackage
+                  product: PortsServiceFeature
+                - package: ComposableArchitecture
+                  product: ComposableArchitecture
+              settings:
+                base:
+                  PRODUCT_NAME: OpenPorts
+                  PRODUCT_BUNDLE_IDENTIFIER: com.ratneshjain.OpenPorts
+                  INFOPLIST_FILE: "$GITHUB_WORKSPACE/OpenPorts/Info.plist"
+                  CODE_SIGN_ENTITLEMENTS: "$GITHUB_WORKSPACE/OpenPorts/OpenPorts.entitlements"
+                  ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+                  ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+                  LD_RUNPATH_SEARCH_PATHS: "@executable_path/../Frameworks"
+                  MACOSX_DEPLOYMENT_TARGET: "15.0"
+                  SWIFT_APPROACHABLE_CONCURRENCY: "YES"
+                  SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
+                  SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY: "YES"
+                  SWIFT_VERSION: "5.0"
+                  ENABLE_HARDENED_RUNTIME: "YES"
+                  GENERATE_INFOPLIST_FILE: "NO"
+          schemes:
+            OpenPorts:
+              build:
+                targets:
+                  OpenPorts: all
+          EOF
+
+          xcodegen generate --spec "$CI_DIR/project.yml" --project "$CI_DIR"
+          echo "path=$CI_DIR/OpenPorts.xcodeproj" >> "$GITHUB_OUTPUT"
+
       - name: Archive OpenPorts.app (Release, arm64)
         env:
+          PROJECT_PATH: ${{ steps.project.outputs.path }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           SIGN_IDENTITY: ${{ steps.signing.outputs.identity }}
           MARKETING_VERSION: ${{ steps.version.outputs.marketing_version }}
@@ -163,7 +236,7 @@ jobs:
         run: |
           ARCHIVE_PATH="$RUNNER_TEMP/OpenPorts.xcarchive"
           xcodebuild \
-            -project OpenPorts.xcodeproj \
+            -project "$PROJECT_PATH" \
             -scheme OpenPorts \
             -configuration Release \
             -destination 'platform=macOS,arch=arm64' \
@@ -275,4 +348,4 @@ jobs:
             "$API_KEY_PATH" \
             "$RUNNER_TEMP/notary-submission.json" \
             || true
-          rm -rf "$RUNNER_TEMP/dmg-staging" || true
+          rm -rf "$RUNNER_TEMP/dmg-staging" "$RUNNER_TEMP/openports-ci-project" || true
