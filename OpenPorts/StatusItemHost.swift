@@ -30,7 +30,11 @@ final class StatusItemHost {
 
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         if let button = statusItem.button {
-            button.image = NSImage(systemSymbolName: "network", accessibilityDescription: "OpenPorts")
+            let icon = NSImage(named: "MenuBarIcon")
+            icon?.isTemplate = true
+            icon?.size = NSSize(width: 18, height: 18)
+            icon?.accessibilityDescription = "OpenPorts"
+            button.image = icon
             button.setAccessibilityIdentifier("openports.statusItem")
             button.toolTip = "OpenPorts"
             button.target = self

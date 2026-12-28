@@ -307,6 +307,7 @@ private struct PortRowView: View {
     let onConfirmTermination: (_ pid: Int, _ force: Bool) -> Void
 
     @State private var isHovering = false
+    @State private var isExpanded = false
     @State private var didCopy = false
 
     private var isTCP: Bool {
@@ -426,6 +427,41 @@ private struct PortRowView: View {
                     .opacity(isHovering || didCopy || isConfirmingTermination ? 1 : 0)
                 }
             }
+            .contentShape(.rect)
+            .onTapGesture {
+                withAnimation(.easeInOut(duration: 0.15)) {
+                    isExpanded.toggle()
+                }
+            }
+
+            if isExpanded, !isConfirmingTermination {
+                VStack(alignment: .leading, spacing: 2) {
+                    if let rawName = primaryService?.name, !rawName.isEmpty {
+                        detailLine(label: "path:", value: rawName)
+                    }
+                    detailLine(
+                        label: "bind:",
+                        value: "\(port.address ?? "*:\(port.port)") (\(port.kind.uppercased())\(isTCP ? " LISTEN" : ""))"
+                    )
+                    let pids = services.compactMap(\.pid)
+                    if services.count > 1, !pids.isEmpty {
+                        detailLine(
+                            label: "pids:",
+                            value: pids.map(String.init).joined(separator: ", ")
+                        )
+                    }
+                }
+                .padding(.horizontal, 9)
+                .padding(.vertical, 7)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(.quaternary.opacity(0.45), in: .rect(cornerRadius: 7))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 7)
+                        .strokeBorder(.quaternary, lineWidth: 0.5)
+                )
+                .textSelection(.enabled)
+                .transition(.opacity.combined(with: .move(edge: .top)))
+            }
 
             if isConfirmingTermination, let pid = primaryService?.pid {
                 HStack(spacing: 6) {
@@ -464,13 +500,25 @@ private struct PortRowView: View {
         .padding(.vertical, 8)
         .background(
             RoundedRectangle(cornerRadius: 8)
-                .fill(isHovering || isConfirmingTermination ? Color.primary.opacity(0.06) : Color.clear)
+                .fill(isHovering || isExpanded || isConfirmingTermination ? Color.primary.opacity(0.06) : Color.clear)
         )
         .contentShape(.rect(cornerRadius: 8))
         .onHover { hovering in
             withAnimation(.easeInOut(duration: 0.12)) {
                 isHovering = hovering
             }
+        }
+    }
+
+    private func detailLine(label: String, value: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 4) {
+            Text(label)
+                .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                .foregroundStyle(.primary)
+            Text(value)
+                .font(.system(size: 10.5, design: .monospaced))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -508,12 +556,14 @@ private struct PortRowView: View {
             initialState: {
                 var state = PortsServiceFeature.State()
                 state.ports = [
-                    PortEndpoint(port: 3000, kind: "TCP"),
-                    PortEndpoint(port: 5432, kind: "TCP"),
-                    PortEndpoint(port: 5353, kind: "UDP"),
+                    PortEndpoint(port: 3000, kind: "TCP", address: "*:3000"),
+                    PortEndpoint(port: 5173, kind: "TCP", address: "127.0.0.1:5173"),
+                    PortEndpoint(port: 5432, kind: "TCP", address: "127.0.0.1:5432"),
+                    PortEndpoint(port: 5353, kind: "UDP", address: "*:5353"),
                 ]
                 state.services = [
                     ServiceEndpoint(name: "/usr/local/bin/node", pid: 4821, port: 3000, kind: "TCP"),
+                    ServiceEndpoint(name: "/opt/homebrew/bin/node", pid: 6142, port: 5173, kind: "TCP"),
                     ServiceEndpoint(name: "/opt/homebrew/opt/postgresql/bin/postgres", pid: 912, port: 5432, kind: "TCP"),
                     ServiceEndpoint(name: "mDNSResponder", pid: 344, port: 5353, kind: "UDP"),
                 ]

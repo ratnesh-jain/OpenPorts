@@ -26,7 +26,7 @@ actor NetworkLiveEngine {
         for entry in entries {
             if !seenPorts.contains(entry.port) {
                 seenPorts.insert(entry.port)
-                ports.append(PortEndpoint(port: entry.port, kind: entry.kind))
+                ports.append(PortEndpoint(port: entry.port, kind: entry.kind, address: entry.address))
             }
         }
 
@@ -58,6 +58,7 @@ struct ListeningEntry {
     let port: Int
     let kind: String
     let pid: Int?
+    let address: String?
 }
 
 extension NetworkLiveEngine {
@@ -82,7 +83,7 @@ extension NetworkLiveEngine {
                 pid = Int(fields[1])
             }
             let kind = fields[protoIndex] == "TCP" ? "TCP" : "UDP"
-            entries.append(ListeningEntry(port: port, kind: kind, pid: pid))
+            entries.append(ListeningEntry(port: port, kind: kind, pid: pid, address: name))
         }
         return entries
     }
